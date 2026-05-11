@@ -21,10 +21,37 @@
         "backgroundColor": "#ffffff"
       },
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.anonymous.DEVCRM"
     },
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "67ac3107-64b1-483c-8cda-d27d964a229d"
+      }
+    },
+    "plugins": [
+  "@react-native-community/datetimepicker",
+  [
+    "expo-camera",
+    {
+      "cameraPermission": "Allow access to camera"
     }
+  ],
+  [
+    "expo-location",
+    {
+      "locationAlwaysAndWhenInUsePermission": "Allow access to location"
+    }
+  ],
+  [
+    "expo-image-picker",
+    {
+      "photosPermission": "Allow access to photos"
+    }
+  ]
+]
   }
 }
