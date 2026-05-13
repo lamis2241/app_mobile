@@ -176,34 +176,57 @@ export const addCalendarRecord = async (payload: any) => {
 /* ─────────────────────────────────────────────
    UPDATE
 ───────────────────────────────────────────── */
+const READONLY_FIELDS = new Set([
+  "createdtime", "modifiedtime", "modifiedby", "was_read",
+  "created_user_id", "shownerid", "activityid", "id",
+]);
+
 export const updateCalendarRecord = async (id: string, payload: any) => {
   const cleaned: any = {};
 
+  const BOOL_LABELS: Record<string, string> = {
+    "oui": "1", "non": "0", "yes": "1", "no": "0",
+    "true": "1", "false": "0",
+  };
+
   Object.keys(payload).forEach((k) => {
-    let v = payload[k];
-    if (v === true)  v = "1";
-    if (v === false) v = "0";
-    if (v === "" || v == null) return;
+    if (READONLY_FIELDS.has(k)) return;
+    if (k === "id") return;
     if (k.endsWith("_label")) return;
+
+    let v = payload[k];
+    if (v === "" || v == null) return;
+
+    if (v === true)  { cleaned[k] = "1"; return; }
+    if (v === false) { cleaned[k] = "0"; return; }
+
+    if (typeof v === "string") {
+      const lower = v.toLowerCase().trim();
+      if (BOOL_LABELS[lower] !== undefined) {
+        cleaned[k] = BOOL_LABELS[lower];
+        return;
+      }
+    }
+
+    if (k === "assigned_user_id" || k === "smownerid") {
+      if (typeof v === "string" && !/^\d+$/.test(v)) return;
+    }
+
+    if ((k === "date_start" || k === "due_date") && typeof v === "string") {
+      v = v.split(" ")[0];
+    }
+
     cleaned[k] = v;
   });
-
-  if (cleaned.date_start && cleaned.time_start) {
-    cleaned.date_start = `${cleaned.date_start} ${cleaned.time_start}`;
-    delete cleaned.time_start;
-  }
-  if (cleaned.due_date && cleaned.time_end) {
-    cleaned.due_date = `${cleaned.due_date} ${cleaned.time_end}`;
-    delete cleaned.time_end;
-  }
 
   const body = { id: `Calendar x ${id}`, ...cleaned };
 
   console.log("CALENDAR UPDATE PAYLOAD:", body);
 
-  return API.put(`/Calendar/Record/${id}`, body);
+  const res = await API.put(`/Calendar/Record/${id}`, body);
+  console.log("UPDATE RESPONSE:", JSON.stringify(res?.data, null, 2));
+  return res;
 };
-
 /* ─────────────────────────────────────────────
    SEARCH REFERENCE
 ───────────────────────────────────────────── */

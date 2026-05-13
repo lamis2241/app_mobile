@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "684976579447",
+    "project_id": "crm-mobile-ba92d",
+    "storage_bucket": "crm-mobile-ba92d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:684976579447:android:9101c6dacfd7dff540b772",
+        "android_client_info": {
+          "package_name": "com.anonymous.DEVCRM"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDhWSIMV9q3bgt3rz1jiUUOlVBu1H0WcnM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

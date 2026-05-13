@@ -116,24 +116,18 @@ export default function NotificationScreen() {
   };
 
   // ── Mark single as read ──
-  const handleMarkRead = async (item: Notification) => {
-    if (item.notification_status === "Lu") return;
+ const handleMarkRead = async (item: Notification) => {
+  if (item.notification_status === "Non lu") {
     setAllNotifications((prev) =>
-      prev.map((n) =>
-        n.id === item.id ? { ...n, notification_status: "Lu" } : n
-      )
+      prev.map((n) => n.id === item.id ? { ...n, notification_status: "Lu" } : n)
     );
-    try {
-      await markNotificationAsRead(item.id);
-    } catch {
-      // Rollback
-      setAllNotifications((prev) =>
-        prev.map((n) =>
-          n.id === item.id ? { ...n, notification_status: "Non lu" } : n
-        )
-      );
-    }
-  };
+  }
+  // Passe l'id et le statut actuel
+  navigation.navigate("NotificationDetail", {
+    id: item.id,
+    notification_status: item.notification_status,
+  });
+};
 
   // ── Mark ALL as read ──
   const handleMarkAllRead = () => {
