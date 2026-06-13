@@ -134,3 +134,14 @@ export async function markAllNotificationsAsRead(): Promise<boolean> {
     return false;
   }
 }
+
+// ─── deleteNotification ───────────────────────────────────────────────────────
+export async function deleteNotification(id: string): Promise<boolean> {
+  try {
+    const res = await API.delete(`/Notification/Record/${id}`);
+    return res.data?.status === 1;
+  } catch (e: any) {
+    console.warn("[deleteNotification] erreur:", e?.message);
+    return false;
+  }
+}

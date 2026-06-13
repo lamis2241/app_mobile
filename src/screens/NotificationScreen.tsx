@@ -1,5 +1,5 @@
 // src/screens/NotificationScreen.tsx
-import React, { useState, useCallback, useEffect, useMemo } from "react";
+import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import {
   View,
   Text,
@@ -13,10 +13,12 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation } from "@react-navigation/native";
+// @ts-ignore — old Swipeable (no Reanimated dependency)
+import Swipeable from "react-native-gesture-handler/Swipeable";
 import {
   getNotifications,
-  markNotificationAsRead,
   markAllNotificationsAsRead,
+  deleteNotification,
   Notification,
 } from "../services/notificationApi";
 
@@ -60,6 +62,73 @@ function getTypeIcon(type: string): {
     default:
       return { name: "notifications-outline", color: "#0F766E", bg: "#CCFBF1" };
   }
+}
+
+// ─────────────────────────────────────────────
+// NotificationItem — composant avec son propre ref pour Swipeable
+// ─────────────────────────────────────────────
+type NotificationItemProps = {
+  item: Notification;
+  onPress: () => void;
+  onDelete: (ref: React.RefObject<any>) => void;
+};
+
+function NotificationItem({ item, onPress, onDelete }: NotificationItemProps) {
+  const swipeableRef = useRef<any>(null);
+  const isUnread = item.notification_status === "Non lu";
+  const icon = getTypeIcon(item.notification_type);
+
+  const renderRightActions = () => (
+    <TouchableOpacity
+      style={styles.deleteAction}
+      onPress={() => onDelete(swipeableRef)}
+      activeOpacity={0.8}
+    >
+      <Ionicons name="trash-outline" size={22} color="#fff" />
+      <Text style={styles.deleteActionText}>Supprimer</Text>
+    </TouchableOpacity>
+  );
+
+  return (
+    <Swipeable
+      ref={swipeableRef}
+      renderRightActions={renderRightActions}
+      rightThreshold={60}
+      overshootRight={false}
+    >
+      <TouchableOpacity
+        style={[styles.card, isUnread && styles.cardUnread]}
+        activeOpacity={0.75}
+        onPress={onPress}
+      >
+        <View style={[styles.iconWrap, { backgroundColor: icon.bg }]}>
+          <Ionicons name={icon.name} size={20} color={icon.color} />
+        </View>
+
+        <View style={styles.cardBody}>
+          <View style={styles.cardTopRow}>
+            <Text style={styles.cardTitle} numberOfLines={2}>
+              {item.recordLabel || item.title}
+            </Text>
+            {isUnread && <View style={styles.unreadDot} />}
+          </View>
+
+          <Text style={styles.cardSub} numberOfLines={1}>
+            {item.title}
+          </Text>
+
+          <View style={styles.cardMeta}>
+            <View style={[styles.typePill, { backgroundColor: icon.bg }]}>
+              <Text style={[styles.typeText, { color: icon.color }]}>
+                {item.notification_type}
+              </Text>
+            </View>
+            <Text style={styles.dateText}>{formatDate(item.createdtime)}</Text>
+          </View>
+        </View>
+      </TouchableOpacity>
+    </Swipeable>
+  );
 }
 
 // ─────────────────────────────────────────────
@@ -116,18 +185,44 @@ export default function NotificationScreen() {
   };
 
   // ── Mark single as read ──
- const handleMarkRead = async (item: Notification) => {
-  if (item.notification_status === "Non lu") {
-    setAllNotifications((prev) =>
-      prev.map((n) => n.id === item.id ? { ...n, notification_status: "Lu" } : n)
+  const handleMarkRead = async (item: Notification) => {
+    if (item.notification_status === "Non lu") {
+      setAllNotifications((prev) =>
+        prev.map((n) => n.id === item.id ? { ...n, notification_status: "Lu" } : n)
+      );
+    }
+    navigation.navigate("NotificationDetail", {
+      id: item.id,
+      notification_status: item.notification_status,
+    });
+  };
+
+  // ── Delete ──
+  const handleDelete = (item: Notification, swipeableRef: React.RefObject<any>) => {
+    Alert.alert(
+      "Supprimer la notification",
+      "Voulez-vous supprimer cette notification ?",
+      [
+        {
+          text: "Annuler",
+          style: "cancel",
+          onPress: () => swipeableRef.current?.close(),
+        },
+        {
+          text: "Supprimer",
+          style: "destructive",
+          onPress: async () => {
+            setAllNotifications((prev) => prev.filter((n) => n.id !== item.id));
+            try {
+              await deleteNotification(item.id);
+            } catch {
+              fetchData(false);
+            }
+          },
+        },
+      ]
     );
-  }
-  // Passe l'id et le statut actuel
-  navigation.navigate("NotificationDetail", {
-    id: item.id,
-    notification_status: item.notification_status,
-  });
-};
+  };
 
   // ── Mark ALL as read ──
   const handleMarkAllRead = () => {
@@ -156,44 +251,13 @@ export default function NotificationScreen() {
   // ─────────────────────────────────────────────
   // Render item
   // ─────────────────────────────────────────────
-  const renderItem = ({ item }: { item: Notification }) => {
-    const isUnread = item.notification_status === "Non lu";
-    const icon = getTypeIcon(item.notification_type);
-
-    return (
-      <TouchableOpacity
-        style={[styles.card, isUnread && styles.cardUnread]}
-        activeOpacity={0.75}
-        onPress={() => handleMarkRead(item)}
-      >
-        <View style={[styles.iconWrap, { backgroundColor: icon.bg }]}>
-          <Ionicons name={icon.name} size={20} color={icon.color} />
-        </View>
-
-        <View style={styles.cardBody}>
-          <View style={styles.cardTopRow}>
-            <Text style={styles.cardTitle} numberOfLines={2}>
-              {item.recordLabel || item.title}
-            </Text>
-            {isUnread && <View style={styles.unreadDot} />}
-          </View>
-
-          <Text style={styles.cardSub} numberOfLines={1}>
-            {item.title}
-          </Text>
-
-          <View style={styles.cardMeta}>
-            <View style={[styles.typePill, { backgroundColor: icon.bg }]}>
-              <Text style={[styles.typeText, { color: icon.color }]}>
-                {item.notification_type}
-              </Text>
-            </View>
-            <Text style={styles.dateText}>{formatDate(item.createdtime)}</Text>
-          </View>
-        </View>
-      </TouchableOpacity>
-    );
-  };
+  const renderItem = ({ item }: { item: Notification }) => (
+    <NotificationItem
+      item={item}
+      onPress={() => handleMarkRead(item)}
+      onDelete={(ref) => handleDelete(item, ref)}
+    />
+  );
 
   // ─────────────────────────────────────────────
   // Empty state
@@ -472,4 +536,21 @@ const styles = StyleSheet.create({
   emptyWrap: { alignItems: "center", gap: 10, paddingTop: 60 },
   emptyTitle: { fontSize: 18, fontWeight: "700", color: "#374151" },
   emptySub: { fontSize: 14, color: "#9CA3AF" },
+
+  // Delete swipe action
+  deleteAction: {
+    backgroundColor: "#DC2626",
+    borderRadius: 16,
+    marginBottom: 10,
+    marginLeft: 8,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 20,
+    gap: 4,
+  },
+  deleteActionText: {
+    color: "#fff",
+    fontSize: 12,
+    fontWeight: "700",
+  },
 });

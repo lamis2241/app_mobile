@@ -18,6 +18,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useNavigation } from "@react-navigation/native";
 import { PanGestureHandler } from "react-native-gesture-handler";
 import { getDashboard } from "../services/dashboardApi";
+import { moduleUI } from "../config/moduleUI";
 import SideMenu from "./SideMenu";
 import { getNotifications } from "../services/notificationApi";
 import { AppContext } from "../contexts/AppContext";
@@ -51,19 +52,13 @@ interface PipelineStage {
   count: number;
 }
 
-interface ChartWidget {
-  title: string;
-  labels: string[];
-  values: number[];
-}
-
 interface DashboardState {
-  metrics: MetricItem[];
-  chart: ChartWidget | null;
-  activities: ActivityItem[];
+  metrics:         MetricItem[];
+  chart:           { title: string; labels: string[]; values: number[] } | null;
+  activities:      ActivityItem[];
   activitiesTitle: string;
-  pipeline: PipelineStage[];
-  pipelineTitle: string;
+  pipeline:        PipelineStage[];
+  pipelineTitle:   string;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -151,19 +146,7 @@ function CustomBarChart({ labels, values }: CustomBarChartProps) {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function getModuleIcon(module: string): any {
-  const map: Record<string, string> = {
-    Accounts:    "people-outline",
-    Leads:       "briefcase-outline",
-    ProjectTask: "checkmark-done-outline",
-    HelpDesk:    "ticket-outline",
-    Calendar:    "calendar-outline",
-    Contacts:    "person-outline",
-    Opportunities:"trending-up-outline",
-    Invoices:    "document-text-outline",
-    Products:    "cube-outline",
-    Tasks:       "checkmark-circle-outline",
-  };
-  return (map[module] ?? "grid-outline") as any;
+  return (moduleUI[module]?.icon ?? "grid-outline") as any;
 }
 
 function getActivityIcon(activityType: string, module: string): any {
@@ -197,6 +180,17 @@ function findField(obj: Record<string, any>, ...keywords: string[]): string | un
   return Object.keys(obj).find((k) =>
     keywords.some((kw) => k.toLowerCase().includes(kw))
   );
+}
+
+// ─── Hash léger pour détecter les changements ─────────────────────────────────
+
+function hashDashboard(state: DashboardState): string {
+  return JSON.stringify({
+    metricCounts: state.metrics.map(m => ({ id: m.id, count: m.count })),
+    activityIds:  state.activities.map(a => a.id),
+    pipeline:     state.pipeline,
+    chartValues:  state.chart?.values ?? [],
+  });
 }
 
 // ─── Parse API response → DashboardState ─────────────────────────────────────
@@ -257,7 +251,6 @@ function parseDashboard(res: any): DashboardState {
       state.activitiesTitle = String(data?.title ?? "Activités récentes");
       const records: Record<string, any> = data?.records ?? {};
 
-      // Le module est toujours dans data.modulename
       const widgetModule = String(data?.modulename ?? "Calendar");
       const isTask = widgetModule === "ProjectTask";
 
@@ -270,7 +263,6 @@ function parseDashboard(res: any): DashboardState {
         })
         .map(([id, record]: any) => {
           if (isTask) {
-            // Champs spécifiques à ProjectTask
             const progressRaw = String(record.projecttaskprogress ?? "");
             return {
               id,
@@ -284,7 +276,6 @@ function parseDashboard(res: any): DashboardState {
               status:       String(record.projecttaskstatus   ?? ""),
             };
           } else {
-            // Champs Calendar (et autres modules standard)
             return {
               id,
               subject:      String(record.subject          ?? record.name ?? record.title ?? "Sans titre"),
@@ -347,17 +338,27 @@ export default function DashboardScreen() {
     pipelineTitle:   "Pipeline",
   });
 
-  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // ✅ Ref pour stocker le hash du dernier état connu
+  const dashboardHashRef = useRef<string>("");
+  const pollingRef       = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const onSwipe = ({ nativeEvent }: any) => {
     if (nativeEvent.translationX > 60) setMenuVisible(true);
   };
 
+  // ✅ fetchDashboard avec détection de changement
   const fetchDashboard = async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     try {
-      const res = await getDashboard();
-      setDashboard(parseDashboard(res));
+      const res      = await getDashboard();
+      const newState = parseDashboard(res);
+      const newHash  = hashDashboard(newState);
+
+      // Met à jour l'UI seulement si les données ont réellement changé
+      if (newHash !== dashboardHashRef.current) {
+        dashboardHashRef.current = newHash;
+        setDashboard(newState);
+      }
     } catch (error) {
       console.log("Dashboard error:", error);
     } finally {
@@ -366,8 +367,18 @@ export default function DashboardScreen() {
     }
   };
 
-  useEffect(() => { fetchDashboard(); }, []);
+  // ✅ Polling dashboard + re-fetch au focus de l'écran
+  useEffect(() => {
+    fetchDashboard();
+    pollingRef.current = setInterval(() => fetchDashboard(), POLL_INTERVAL);
+    const unsub = navigation.addListener("focus", () => fetchDashboard());
+    return () => {
+      if (pollingRef.current) clearInterval(pollingRef.current);
+      unsub();
+    };
+  }, []);
 
+  // Polling notifications (inchangé)
   useEffect(() => {
     const fetchUnread = async () => {
       try {
@@ -376,10 +387,10 @@ export default function DashboardScreen() {
       } catch {}
     };
     fetchUnread();
-    pollingRef.current = setInterval(fetchUnread, POLL_INTERVAL);
+    const notifInterval = setInterval(fetchUnread, POLL_INTERVAL);
     const unsub = navigation.addListener("focus", fetchUnread);
     return () => {
-      if (pollingRef.current) clearInterval(pollingRef.current);
+      clearInterval(notifInterval);
       unsub();
     };
   }, [navigation]);
@@ -387,7 +398,12 @@ export default function DashboardScreen() {
   const handleNavigation = (module: string) => {
     setMenuVisible(false);
     setActiveMenu(module);
-    navigation.push("DynamicListScreen", { module });
+    if (module === "calendrier" || module === "Events"  || module === "Calendar") {
+      navigation.navigate("CalendarScreen");
+    }
+    else {
+      navigation.push("DynamicListScreen", { module });    }
+    
   };
 
   // Navigation intelligente selon le module
@@ -554,7 +570,6 @@ export default function DashboardScreen() {
                     </Text>
 
                     {isTask ? (
-                      // Affichage spécial tâche : statut + barre de progression
                       <View style={{ marginTop: 4, gap: 4 }}>
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                           {activity.priority ? (
@@ -568,7 +583,6 @@ export default function DashboardScreen() {
                             </Text>
                           ) : null}
                         </View>
-                        {/* Barre de progression */}
                         {activity.progress ? (
                           <View style={styles.progressBarBg}>
                             <View
@@ -577,14 +591,13 @@ export default function DashboardScreen() {
                                 {
                                   width: activity.progress,
                                   backgroundColor: color,
-   },
+                                },
                               ]}
                             />
                           </View>
                         ) : null}
                       </View>
                     ) : (
-                      // Affichage Calendar : assigné + heure
                       <View style={styles.activityMeta}>
                         {activity.assignedUser ? (
                           <Text style={styles.activityMetaText}>👤 {activity.assignedUser}</Text>
@@ -627,6 +640,7 @@ export default function DashboardScreen() {
         navigation={navigation}
         onNavigate={(mod) => setActiveMenu(mod)}
       />
+
     </SafeAreaView>
   );
 }
@@ -720,7 +734,6 @@ const styles = StyleSheet.create({
   activityTypeBadge:{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 20, flexShrink: 0 },
   activityTypeText: { fontSize: 11, fontWeight: "600" },
 
-  // Barre de progression pour les tâches
   progressBarBg: {
     height: 5, backgroundColor: "#E5E7EB",
     borderRadius: 3, overflow: "hidden", marginTop: 2,

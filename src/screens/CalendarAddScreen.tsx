@@ -1,5 +1,5 @@
 // src/screens/CalendarAddScreen.tsx
-import React, { useEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -18,6 +18,7 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import { getCalendarFields, addCalendarRecord, searchReference } from "../services/calendarApi";
 import { getModuleFields, createRecord, getModuleLabelFr } from "../services/moduleApi";
 import { getUsersList } from "../services/userApi";
+import { AppContext } from "../contexts/AppContext";
 import { getFieldComponent } from "../utils/fieldsMapper";
 import { useModuleLabel } from "../hooks/useModuleLabel";
 
@@ -867,8 +868,8 @@ function QuickCreateModal({ visible, module, onClose, onCreated, navigation }: Q
    MAIN SCREEN
 ───────────────────────────────────────────── */
 export default function CalendarAddScreen({ navigation, route }: Props) {
+  const { canCreate } = useContext(AppContext);
   const activitytype: "Events" | "Tasks" = route?.params?.activitytype ?? "Events";
-  const module = "Calendar";
 
   const [fields,     setFields]     = useState<any[]>([]);
   const [form,       setForm]       = useState<any>({});
@@ -882,12 +883,15 @@ export default function CalendarAddScreen({ navigation, route }: Props) {
   const [quickCreateField,  setQuickCreateField]  = useState("");
   const [showQuickCreate,   setShowQuickCreate]   = useState(false);
 
-  // ── PARTICIPANTS STATE ──
   const [participants, setParticipants] = useState<Participant[]>([]);
 
   const moduleLabel = activitytype === "Tasks" ? "Tâche" : "Événement";
 
   useEffect(() => {
+    if (!canCreate("Calendar")) {
+      navigation.goBack();
+      return;
+    }
     navigation.setOptions({ title: `Ajouter ${moduleLabel}` });
     load();
   }, [activitytype]);
@@ -964,7 +968,7 @@ export default function CalendarAddScreen({ navigation, route }: Props) {
       }
 
       const res = await addCalendarRecord(payload);
-      const id  = res?.data?.result?.id || res?.result?.id;
+      const id  = res?.data?.result?.id || (res as any)?.result?.id;
       if (id) {
         alert("Enregistrement créé avec succès");
         navigation.goBack();
@@ -1195,7 +1199,7 @@ export default function CalendarAddScreen({ navigation, route }: Props) {
     }
 
     /* ---------- TIME ---------- */
-    if (field.uitype === 14 || field.type === "time") {
+    if (field.uitype === 26 || type === "time") {
       return (
         <View key={field.name} style={styles.fieldContainer}>
           {renderLabel(field)}
@@ -1203,6 +1207,7 @@ export default function CalendarAddScreen({ navigation, route }: Props) {
             style={styles.input}
             value={value || ""}
             placeholder="HH:MM"
+            keyboardType="numbers-and-punctuation"
             onChangeText={(t) => handleChange(field.name, t)}
           />
         </View>
@@ -1242,7 +1247,7 @@ export default function CalendarAddScreen({ navigation, route }: Props) {
       );
     }
 
-    /* ---------- REMINDER (uitype 30) ---------- */
+    /* ---------- REMINDER ---------- */
     if (field.type === "reminder" || field.uitype === 30) {
       return (
         <View key={field.name} style={styles.fieldContainer}>
@@ -1258,7 +1263,7 @@ export default function CalendarAddScreen({ navigation, route }: Props) {
       );
     }
 
-    /* ---------- RECURRENCE (uitype 342) ---------- */
+    /* ---------- RECURRENCE ---------- */
     if (field.type === "recurrence" || field.uitype === 342) {
       return null;
     }
@@ -1301,7 +1306,11 @@ export default function CalendarAddScreen({ navigation, route }: Props) {
           <TouchableOpacity style={styles.cancelButton} onPress={() => navigation.goBack()}>
             <Text>Annuler</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.saveButton} onPress={handleSave}>
+          <TouchableOpacity
+            style={[styles.saveButton, !canCreate("Calendar") && { backgroundColor: "#D1D5DB" }]}
+            disabled={!canCreate("Calendar")}
+            onPress={handleSave}
+          >
             <Text style={{ color: "#fff" }}>Enregistrer</Text>
           </TouchableOpacity>
         </View>

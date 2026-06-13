@@ -1,5 +1,5 @@
 // src/screens/CalendarEditScreen.tsx
-import React, { useEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -26,6 +26,7 @@ import { getModuleFields, createRecord, getModuleLabelFr } from "../services/mod
 import { getUsersList } from "../services/userApi";
 import { getFieldComponent } from "../utils/fieldsMapper";
 import { useModuleLabel } from "../hooks/useModuleLabel";
+import { AppContext } from "../contexts/AppContext";
 
 type Props = { navigation: any; route: any };
 
@@ -861,6 +862,7 @@ function QuickCreateModal({ visible, module, onClose, onCreated, navigation }: Q
    MAIN SCREEN — EDIT
 ───────────────────────────────────────────── */
 export default function CalendarEditScreen({ navigation, route }: Props) {
+  const { canEdit } = useContext(AppContext);
   // ── Params ──
   const recordId: string          = route?.params?.recordId ?? route?.params?.id ?? "";
   const activitytypeParam         = route?.params?.activitytype as "Events" | "Tasks" | undefined;
@@ -886,6 +888,10 @@ export default function CalendarEditScreen({ navigation, route }: Props) {
   useEffect(() => {
     if (!recordId) {
       Alert.alert("Erreur", "Aucun identifiant de record fourni.");
+      navigation.goBack();
+      return;
+    }
+    if (!canEdit("Calendar")) {
       navigation.goBack();
       return;
     }
@@ -1462,7 +1468,7 @@ export default function CalendarEditScreen({ navigation, route }: Props) {
     }
 
     /* ---------- TIME ---------- */
-    if (field.uitype === 14 || field.type === "time") {
+    if (field.uitype === 26 || type === "time") {
       return (
         <View key={field.name} style={styles.fieldContainer}>
           {renderLabel(field)}
@@ -1470,6 +1476,7 @@ export default function CalendarEditScreen({ navigation, route }: Props) {
             style={styles.input}
             value={value || ""}
             placeholder="HH:MM"
+            keyboardType="numbers-and-punctuation"
             onChangeText={(t) => handleChange(field.name, t)}
           />
         </View>
@@ -1576,7 +1583,11 @@ export default function CalendarEditScreen({ navigation, route }: Props) {
           <TouchableOpacity style={styles.cancelButton} onPress={() => navigation.goBack()}>
             <Text>Annuler</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.saveButton} onPress={handleSave} disabled={saving}>
+          <TouchableOpacity
+            style={[styles.saveButton, !canEdit("Calendar") && { backgroundColor: "#D1D5DB" }]}
+            onPress={handleSave}
+            disabled={saving || !canEdit("Calendar")}
+          >
             {saving
               ? <ActivityIndicator size="small" color="#fff" />
               : <Text style={{ color: "#fff", fontWeight: "600" }}>Enregistrer</Text>}

@@ -1,5 +1,5 @@
 // src/screens/CalendarDetailScreen.tsx
-import React, { useState } from "react";
+import React, { useState, useContext } from "react";
 import { useFocusEffect } from "@react-navigation/native";
 import {
   View, Text, StyleSheet, ScrollView,
@@ -9,6 +9,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { getRecordCalendar } from "../services/calendarApi";
 import { deleteRecord } from "../services/moduleApi";
+import { AppContext } from "../contexts/AppContext";
 
 const MODULE = "Calendar";
 
@@ -76,6 +77,7 @@ const MANUAL_KEYS = new Set([
 /* ─── component ──────────────────────────────────────────────────────────── */
 
 export default function CalendarDetailScreen({ route, navigation }: any) {
+  const { canEdit, canDelete } = useContext(AppContext);
   const { record: initialRecordParam, recordId } = route.params;
 
   const resolvedId =
@@ -149,7 +151,7 @@ export default function CalendarDetailScreen({ route, navigation }: any) {
 
   const chips = statusColor(activityStatus);
 
-  // ✅ الحقول الثابتة في الأعلى
+
   const fixedRows = [
     { label: "Début",         value: startFull },
     { label: "Fin",           value: endFull },
@@ -158,7 +160,7 @@ export default function CalendarDetailScreen({ route, navigation }: any) {
     { label: "Partagé avec",  value: sharedWith },
   ];
 
-  // ✅ الحقول الديناميكية من fields
+  
   const dynamicRows = Object.keys(fields)
     .filter((key) => !MANUAL_KEYS.has(key))
     .map((key) => {
@@ -170,7 +172,7 @@ export default function CalendarDetailScreen({ route, navigation }: any) {
       return { label, value };
     });
 
-  // ✅ كل الصفوف مع بعض
+  
   const allRows = [...fixedRows, ...dynamicRows];
 
   /* ─── render ────────────────────────────────────────────────────────────── */
@@ -185,12 +187,13 @@ export default function CalendarDetailScreen({ route, navigation }: any) {
           </TouchableOpacity>
           <View style={{ flexDirection: "row", gap: 15 }}>
             <TouchableOpacity
+              disabled={!canEdit(MODULE)}
               onPress={() => navigation.navigate("CalendarEditScreen", { recordId: resolvedId })}
             >
-              <Ionicons name="create-outline" size={22} color="#111827" />
+              <Ionicons name="create-outline" size={22} color={canEdit(MODULE) ? "#111827" : "#D1D5DB"} />
             </TouchableOpacity>
-            <TouchableOpacity onPress={handleDelete}>
-              <Ionicons name="trash-outline" size={22} color="#DC2626" />
+            <TouchableOpacity disabled={!canDelete(MODULE)} onPress={handleDelete}>
+              <Ionicons name="trash-outline" size={22} color={canDelete(MODULE) ? "#DC2626" : "#D1D5DB"} />
             </TouchableOpacity>
           </View>
         </View>
@@ -215,7 +218,7 @@ export default function CalendarDetailScreen({ route, navigation }: any) {
           </View>
         </View>
 
-        {/* ✅ كل الحقول في block واحد بدون cards */}
+       
         <View style={styles.block}>
           {allRows.map((row, i) => (
             <View key={i}>
@@ -266,7 +269,6 @@ const styles = StyleSheet.create({
   badge:     { borderRadius: 20, paddingHorizontal: 12, paddingVertical: 4 },
   badgeText: { fontSize: 12, fontWeight: "600" },
 
-  // ✅ block واحد بدلاً من cards
   block: {
     backgroundColor: "#fff",
     borderRadius: 14,

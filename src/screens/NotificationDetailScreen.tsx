@@ -61,7 +61,10 @@ function DetailRow({ icon, label, value }: {
 }
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
-type RouteParams = { id: string; notification_status: string };
+type RouteParams = {
+  id: string;
+  notification_status?: string;
+};
 
 export default function NotificationDetailScreen() {
   const navigation = useNavigation<any>();
@@ -73,7 +76,7 @@ export default function NotificationDetailScreen() {
 
   useEffect(() => {
     (async () => {
-      if (notification_status === "Non lu") {
+      if (notification_status === "Non lu" || !notification_status) {
         markNotificationAsRead(id).catch(console.log);
       }
       const data = await getNotificationDetail(id);

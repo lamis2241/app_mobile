@@ -2,11 +2,15 @@
 import React, { useContext, useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { NavigationContainer } from "@react-navigation/native";
+
+import {
+  NavigationContainer,
+  useNavigationContainerRef,
+} from "@react-navigation/native";
+
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 
 import { AppProvider, AppContext } from "./src/contexts/AppContext";
-import { requestUserPermission } from "./src/services/firebaseNotifications";
 
 import QRScanScreen from "./src/screens/QRScanScreen";
 import LoginScreen from "./src/screens/LoginScreen";
@@ -23,15 +27,12 @@ import CalendarDetailScreen from "./src/screens/CalendarDetailScreen";
 import NotificationScreen from "./src/screens/NotificationScreen";
 import NotificationDetailScreen from "./src/screens/NotificationDetailScreen";
 
+
 const Stack = createNativeStackNavigator();
 
 function RootNavigator() {
   const { apiConfig, token, loading } = useContext(AppContext);
 
-  // ✅ Firebase notification permission + token
-  useEffect(() => {
-    requestUserPermission();
-  }, []);
 
   if (loading) {
     return (
@@ -125,10 +126,13 @@ function RootNavigator() {
 }
 
 export default function App() {
+  const navigationRef = useNavigationContainerRef<any>();
+
+  
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <AppProvider>
-        <NavigationContainer>
+        <NavigationContainer ref={navigationRef}>
           <RootNavigator />
         </NavigationContainer>
       </AppProvider>

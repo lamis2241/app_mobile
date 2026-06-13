@@ -22,50 +22,52 @@ export default function Profile() {
   const navigation = useNavigation<any>();
   const { user, userId, token, saveUser, logout, loading: contextLoading } = useContext(AppContext);
 
-  const [menuVisible, setMenuVisible] = useState(false);
-  const [activeMenu, setActiveMenu] = useState("Profile");
-  const [loading, setLoading] = useState(false);
+  const [menuVisible, setMenuVisible]     = useState(false);
+  const [activeMenu, setActiveMenu]       = useState("Profile");
+  const [loading, setLoading]             = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [avatar, setAvatar] = useState<string>("");
+  const [avatar, setAvatar]               = useState<string>("");
 
   const onSwipe = ({ nativeEvent }: any) => {
     if (nativeEvent.translationX > 60) setMenuVisible(true);
   };
 
-  // ✅ attend que le Context soit prêt avant de charger
   useEffect(() => {
     if (contextLoading) return;
-    if (!token || !userId) return;
+    if (!token) return;
     initProfile();
   }, [contextLoading, token, userId]);
 
   const initProfile = async () => {
     if (user) {
-      // ✅ profil déjà dans le Context → affichage immédiat
       setAvatar(user.photoUri || "");
-      // refresh silencieux en arrière-plan
       refreshProfileSilently();
     } else {
-      // ✅ pas de profil → chargement complet
       await loadProfileFromApi();
     }
   };
 
   const refreshProfileSilently = async () => {
-    if (!token || !userId) return;
-    try {
-      const profile = await getUserProfileWithPhoto(token, userId);
-      if (profile) {
-        await saveUser(profile);
-        setAvatar(profile.photoUri || "");
-      }
-    } catch (e) {
-      console.log("silent refresh error:", e);
+  if (!token) return;
+  try {
+    const profile = await getUserProfileWithPhoto(token, userId);
+    if (profile && (profile.email1 || profile.phone_mobile || profile.role_name)) {
+      const merged = {
+        ...profile,
+        role_name: profile.role_name || user?.role_name || "",
+        roleid:    profile.roleid    || user?.roleid    || "",
+        title:     profile.title     || user?.title     || "",
+      };
+      await saveUser(merged);
+      setAvatar(profile.photoUri || "");
     }
-  };
+  } catch (e) {
+    console.log("silent refresh error:", e);
+  }
+};
 
   const loadProfileFromApi = async () => {
-    if (!token || !userId) return;
+    if (!token) return;
     try {
       setLoading(true);
       const profile = await getUserProfileWithPhoto(token, userId);
@@ -80,14 +82,15 @@ export default function Profile() {
     }
   };
 
-  // ✅ toutes les données viennent du Context
   const firstName = user?.first_name || "";
-  const lastName = user?.last_name || "";
-  const fullName = `${firstName} ${lastName}`.trim() || "—";
-  const email = user?.email1 || user?.user_name || "—";
-  const phone = user?.phone_mobile || user?.phone_work || "—";
-  const username = user?.user_name || "—";
-  const role = user?.roleid || user?.role_name || user?.title || "—";
+  const lastName  = user?.last_name  || "";
+  const fullName  = `${firstName} ${lastName}`.trim() || "—";
+  const email     = user?.email1 || user?.user_name || "—";
+  const phone     = user?.phone_mobile || user?.phone_work || user?.primary_phone || "—";
+  const username  = user?.user_name || "—";
+
+  // ✅ role_name vient de userApi (extrait depuis roleid qui contient déjà le nom)
+  const role = user?.role_name || user?.roleid || user?.title || "—";
 
   const getInitials = (first: string, last: string) =>
     ((first?.[0] || "") + (last?.[0] || "")).toUpperCase() || "U";
@@ -95,7 +98,11 @@ export default function Profile() {
   const handleChangePhoto = async () => {
     if (Platform.OS === "ios") {
       ActionSheetIOS.showActionSheetWithOptions(
-        { options: ["Annuler", "Prendre une photo", "Galerie", "Supprimer"], destructiveButtonIndex: 3, cancelButtonIndex: 0 },
+        {
+          options: ["Annuler", "Prendre une photo", "Galerie", "Supprimer"],
+          destructiveButtonIndex: 3,
+          cancelButtonIndex: 0,
+        },
         (index) => {
           if (index === 1) pickImage("camera");
           else if (index === 2) pickImage("library");
@@ -104,24 +111,41 @@ export default function Profile() {
       );
     } else {
       Alert.alert("Changer photo", "", [
-        { text: "Annuler", style: "cancel" },
-        { text: "Camera", onPress: () => pickImage("camera") },
-        { text: "Galerie", onPress: () => pickImage("library") },
-        { text: "Supprimer", style: "destructive", onPress: removePhoto },
+        { text: "Annuler",    style: "cancel" },
+        { text: "Camera",     onPress: () => pickImage("camera") },
+        { text: "Galerie",    onPress: () => pickImage("library") },
+        { text: "Supprimer",  style: "destructive", onPress: removePhoto },
       ]);
     }
   };
 
   const pickImage = async (source: "camera" | "library") => {
-    const permission = source === "camera"
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    const permission =
+      source === "camera"
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
 
-    if (!permission.granted) return;
+    if (!permission.granted) {
+      Alert.alert(
+        "Permission requise",
+        source === "camera"
+          ? "Autorisez l'accès à la caméra dans les paramètres."
+          : "Autorisez l'accès à la galerie dans les paramètres."
+      );
+      return;
+    }
 
-    const result = source === "camera"
-      ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
-      : await ImagePicker.launchImageLibraryAsync({ quality: 0.8 });
+    const options: ImagePicker.ImagePickerOptions = {
+      quality: 0.8,
+      allowsEditing: true,
+      aspect: [1, 1],
+      mediaTypes: "images" as any,
+    };
+
+    const result =
+      source === "camera"
+        ? await ImagePicker.launchCameraAsync(options)
+        : await ImagePicker.launchImageLibraryAsync(options);
 
     if (!result.canceled && result.assets[0]) {
       const image = result.assets[0];
@@ -131,14 +155,16 @@ export default function Profile() {
         try {
           setUploadingPhoto(true);
           const { localUri } = await uploadImage("Users", userId, {
-            uri: image.uri, name: "profile.jpg", type: "image/jpeg",
+            uri:  image.uri,
+            name: "profile.jpg",
+            type: "image/jpeg",
           });
           if (localUri) {
             setAvatar(localUri);
             await saveUser({ ...user, photoUri: localUri } as any);
           }
         } catch (e) {
-          Alert.alert("Erreur", "Impossible d'uploader la photo.");
+          Alert.alert("Erreur", "Impossible d'importer la photo.");
         } finally {
           setUploadingPhoto(false);
         }
@@ -177,12 +203,18 @@ export default function Profile() {
 
       <ScrollView style={styles.container}>
         <View style={styles.avatarCard}>
-          <TouchableOpacity onPress={handleChangePhoto} style={styles.avatarWrap} disabled={uploadingPhoto}>
+          <TouchableOpacity
+            onPress={handleChangePhoto}
+            style={styles.avatarWrap}
+            disabled={uploadingPhoto}
+          >
             {avatar ? (
               <Image source={{ uri: avatar }} style={styles.avatar} />
             ) : (
               <View style={styles.avatarPlaceholder}>
-                <Text style={styles.avatarInitials}>{getInitials(firstName, lastName)}</Text>
+                <Text style={styles.avatarInitials}>
+                  {getInitials(firstName, lastName)}
+                </Text>
               </View>
             )}
             {uploadingPhoto && (
@@ -199,10 +231,14 @@ export default function Profile() {
         </View>
 
         <View style={styles.infoCard}>
-          <InfoRow icon="person-outline" label="Nom d'utilisateur" value={username !== "—" ? `@${username}` : "—"} />
-          <InfoRow icon="briefcase-outline" label="Rôle" value={role} />
-          <InfoRow icon="mail-outline" label="Email" value={email} />
-          <InfoRow icon="call-outline" label="Téléphone" value={phone} />
+          <InfoRow
+            icon="person-outline"
+            label="Nom d'utilisateur"
+            value={username !== "—" ? `@${username}` : "—"}
+          />
+          <InfoRow icon="briefcase-outline" label="Rôle"      value={role}  />
+          <InfoRow icon="mail-outline"      label="Email"     value={email} />
+          <InfoRow icon="call-outline"      label="Téléphone" value={phone} />
         </View>
       </ScrollView>
 
@@ -230,28 +266,32 @@ function InfoRow({ icon, label, value }: any) {
 }
 
 const infoStyles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", padding: 14, gap: 10, borderBottomWidth: 1, borderBottomColor: "#F0F0F0" },
+  row: {
+    flexDirection: "row", alignItems: "center",
+    padding: 14, gap: 10,
+    borderBottomWidth: 1, borderBottomColor: "#F0F0F0",
+  },
   content: { flex: 1 },
-  label: { fontSize: 12, color: "#888" },
-  value: { fontSize: 14, fontWeight: "600", color: "#111827" },
+  label:   { fontSize: 12, color: "#888" },
+  value:   { fontSize: 14, fontWeight: "600", color: "#111827" },
 });
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#F3F4F6" },
-  swipeZone: { position: "absolute", left: 0, top: 0, bottom: 0, width: 20, zIndex: 10 },
-  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 16, backgroundColor: "#fff", borderBottomWidth: 1, borderBottomColor: "#F0F0F0" },
-  menuBtn: { padding: 8 },
-  header: { fontSize: 18, fontWeight: "700" },
-  loadingWrap: { flex: 1, justifyContent: "center", alignItems: "center" },
-  container: { padding: 16 },
-  avatarCard: { alignItems: "center", backgroundColor: "#fff", borderRadius: 16, padding: 24, marginBottom: 16, elevation: 2 },
-  avatarWrap: { width: 80, height: 80, position: "relative" },
-  avatar: { width: 80, height: 80, borderRadius: 40 },
+  safe:              { flex: 1, backgroundColor: "#F3F4F6" },
+  swipeZone:         { position: "absolute", left: 0, top: 0, bottom: 0, width: 20, zIndex: 10 },
+  headerRow:         { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 16, backgroundColor: "#fff", borderBottomWidth: 1, borderBottomColor: "#F0F0F0" },
+  menuBtn:           { padding: 8 },
+  header:            { fontSize: 18, fontWeight: "700" },
+  loadingWrap:       { flex: 1, justifyContent: "center", alignItems: "center" },
+  container:         { padding: 16 },
+  avatarCard:        { alignItems: "center", backgroundColor: "#fff", borderRadius: 16, padding: 24, marginBottom: 16, elevation: 2 },
+  avatarWrap:        { width: 80, height: 80, position: "relative" },
+  avatar:            { width: 80, height: 80, borderRadius: 40 },
   avatarPlaceholder: { width: 80, height: 80, borderRadius: 40, backgroundColor: TEAL, justifyContent: "center", alignItems: "center" },
-  avatarInitials: { color: "#fff", fontSize: 26, fontWeight: "700" },
-  uploadingOverlay: { position: "absolute", width: 80, height: 80, borderRadius: 40, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", alignItems: "center" },
-  cameraIcon: { position: "absolute", bottom: 0, right: 0, backgroundColor: TEAL, borderRadius: 12, padding: 4 },
-  name: { fontSize: 18, fontWeight: "700", marginTop: 10, color: "#111827" },
-  emailTag: { marginTop: 4, color: "#0F766E", fontSize: 13, fontWeight: "500" },
-  infoCard: { borderRadius: 16, backgroundColor: "#fff", overflow: "hidden", elevation: 2 },
+  avatarInitials:    { color: "#fff", fontSize: 26, fontWeight: "700" },
+  uploadingOverlay:  { position: "absolute", width: 80, height: 80, borderRadius: 40, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", alignItems: "center" },
+  cameraIcon:        { position: "absolute", bottom: 0, right: 0, backgroundColor: TEAL, borderRadius: 12, padding: 4 },
+  name:              { fontSize: 18, fontWeight: "700", marginTop: 10, color: "#111827" },
+  emailTag:          { marginTop: 4, color: "#0F766E", fontSize: 13, fontWeight: "500" },
+  infoCard:          { borderRadius: 16, backgroundColor: "#fff", overflow: "hidden", elevation: 2 },
 });

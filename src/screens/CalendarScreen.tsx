@@ -1,13 +1,14 @@
 // src/screens/CalendarScreen.tsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef, useCallback, useContext } from "react";
 import {
   View, Text, StyleSheet, TouchableOpacity,
-   ActivityIndicator, ScrollView, Modal, FlatList,
+  ActivityIndicator, ScrollView, Modal, FlatList, AppState,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { Calendar, LocaleConfig } from "react-native-calendars";
 import { getModuleRecords } from "../services/moduleApi";
+import { AppContext } from "../contexts/AppContext";
 import SideMenu from "./SideMenu";
 
 LocaleConfig.locales["fr"] = {
@@ -17,6 +18,9 @@ LocaleConfig.locales["fr"] = {
   dayNamesShort: ["Dim","Lun","Mar","Mer","Jeu","Ven","Sam"],
 };
 LocaleConfig.defaultLocale = "fr";
+
+// ✅ Polling plus rapide pour un refresh quasi temps réel
+const POLL_INTERVAL = 5_000;
 
 interface CalendarRecord {
   id: string;
@@ -37,48 +41,84 @@ const ACTIVITY_COLORS: Record<string, string> = {
 
 const FILTERS = ["Tous", "Appel", "Rendez-vous", "Tâche", "Email"];
 
+// ─── Hash léger pour détecter les changements ─────────────────────────────────
+
+function hashRecords(records: CalendarRecord[]): string {
+  return JSON.stringify(
+    records.map((r) => ({ id: r.id, date_start: r.date_start, activitytype: r.activitytype }))
+  );
+}
+
+// ─── Component ───────────────────────────────────────────────────────────────
+
 export default function CalendarScreen({ navigation }: any) {
-  const [records, setRecords] = useState<CalendarRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedDate, setSelectedDate] = useState("");
-  const [activeFilter, setActiveFilter] = useState("Tous");
+  const { canCreate } = useContext(AppContext);
+  const [records,         setRecords]         = useState<CalendarRecord[]>([]);
+  const [loading,         setLoading]         = useState(true);
+  const [selectedDate,    setSelectedDate]    = useState("");
+  const [activeFilter,    setActiveFilter]    = useState("Tous");
   const [dayModalVisible, setDayModalVisible] = useState(false);
-  const [menuVisible, setMenuVisible] = useState(false);
-  const [activeMenu, setActiveMenu] = useState("Calendar");
+  const [menuVisible,     setMenuVisible]     = useState(false);
+  const [activeMenu,      setActiveMenu]      = useState("Calendar");
 
-  useEffect(() => { fetchCalendar(); }, []);
+  // ✅ Ref pour stocker le hash du dernier état connu
+  const recordsHashRef = useRef<string>("");
+  const pollingRef     = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const fetchCalendar = async () => {
-  try {
-    const data = await getModuleRecords("Calendar");
+  // ✅ fetchCalendar avec détection de changement
+  const fetchCalendar = useCallback(async () => {
+    try {
+      const data = await getModuleRecords("Calendar");
 
-    const raw =
-  data?.result?.records ||
-  data?.result ||
-  data?.records ||
-  {};
+      const raw =
+        data?.result?.records ||
+        data?.result ||
+        data?.records ||
+        {};
 
-    const formatted: CalendarRecord[] = Object.entries(raw).map(
-      ([id, val]: any) => ({
-        id,
-        ...val,
-      })
-    );
+      const formatted: CalendarRecord[] = Object.entries(raw).map(
+        ([id, val]: any) => ({ id, ...val })
+      );
 
-    setRecords(formatted);
-  } catch (e) {
-    console.log("Calendar fetch error:", e);
-  } finally {
-    setLoading(false);
-  }
-};
+      const newHash = hashRecords(formatted);
+
+      // Met à jour l'UI seulement si les données ont réellement changé
+      if (newHash !== recordsHashRef.current) {
+        recordsHashRef.current = newHash;
+        setRecords(formatted);
+      }
+    } catch (e) {
+      console.log("Calendar fetch error:", e);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // ✅ Polling + re-fetch au focus de l'écran + reprise de l'app (AppState)
+  useEffect(() => {
+    fetchCalendar();
+
+    pollingRef.current = setInterval(() => fetchCalendar(), POLL_INTERVAL);
+
+    const unsubFocus = navigation.addListener("focus", () => fetchCalendar());
+
+    // Relance un fetch quand l'app revient au premier plan
+    const appStateSub = AppState.addEventListener("change", (state) => {
+      if (state === "active") fetchCalendar();
+    });
+
+    return () => {
+      if (pollingRef.current) clearInterval(pollingRef.current);
+      unsubFocus();
+      appStateSub.remove();
+    };
+  }, [fetchCalendar, navigation]);
+
+  // ─── Marked dates pour le calendrier ─────────────────────────────────────
 
   const markedDates: Record<string, any> = {};
   records.forEach((r) => {
-    const date =
-  typeof r.date_start === "string"
-    ? r.date_start.split(" ")[0]
-    : null;
+    const date = typeof r.date_start === "string" ? r.date_start.split(" ")[0] : null;
     if (!date) return;
     const color = ACTIVITY_COLORS[r.activitytype] || "#6B7280";
     if (!markedDates[date]) {
@@ -95,6 +135,8 @@ export default function CalendarScreen({ navigation }: any) {
     };
   }
 
+  // ─── Filtres ──────────────────────────────────────────────────────────────
+
   const dayRecords = records.filter((r) => {
     const date = r.date_start?.split(" ")[0];
     return date === selectedDate && (activeFilter === "Tous" || r.activitytype === activeFilter);
@@ -104,56 +146,57 @@ export default function CalendarScreen({ navigation }: any) {
     (r) => activeFilter === "Tous" || r.activitytype === activeFilter
   );
 
- // Modifiez la fonction renderEventCard comme suit :
-const renderEventCard = ({ item }: { item: CalendarRecord }) => {
-  const color = ACTIVITY_COLORS[item.activitytype] || "#6B7280";
-  return (
-    <TouchableOpacity 
-      onPress={() => navigation.navigate("CalendarDetailScreen", { 
-        module: "Calendar", 
-        recordId: item.id,
-        record: item 
-      })}
-    >
-      <View style={[styles.eventCard, { borderLeftColor: color }]}>
-        <View style={[styles.typeBadge, { backgroundColor: color + "20" }]}>
-          <Text style={[styles.typeText, { color }]}>{item.activitytype}</Text>
+  // ─── Event card ──────────────────────────────────────────────────────────
+
+  const renderEventCard = ({ item }: { item: CalendarRecord }) => {
+    const color = ACTIVITY_COLORS[item.activitytype] || "#6B7280";
+    return (
+      <TouchableOpacity
+        onPress={() =>
+          navigation.navigate("CalendarDetailScreen", {
+            module: "Calendar",
+            recordId: item.id,
+            record: item,
+          })
+        }
+      >
+        <View style={[styles.eventCard, { borderLeftColor: color }]}>
+          <View style={[styles.typeBadge, { backgroundColor: color + "20" }]}>
+            <Text style={[styles.typeText, { color }]}>{item.activitytype}</Text>
+          </View>
+          <Text style={styles.eventSubject}>{item.subject}</Text>
+          <View style={styles.eventRow}>
+            <Ionicons name="time-outline" size={13} color="#6B7280" />
+            <Text style={styles.eventMeta}>{item.date_start}</Text>
+          </View>
+          <View style={styles.eventRow}>
+            <Ionicons name="person-outline" size={13} color="#6B7280" />
+            <Text style={styles.eventMeta}>{item.assigned_user_id}</Text>
+          </View>
         </View>
-        <Text style={styles.eventSubject}>{item.subject}</Text>
-        <View style={styles.eventRow}>
-          <Ionicons name="time-outline" size={13} color="#6B7280" />
-          <Text style={styles.eventMeta}>{item.date_start}</Text>
-        </View>
-        <View style={styles.eventRow}>
-          <Ionicons name="person-outline" size={13} color="#6B7280" />
-          <Text style={styles.eventMeta}>{item.assigned_user_id}</Text>
-        </View>
-      </View>
-    </TouchableOpacity>
-  );
-};
+      </TouchableOpacity>
+    );
+  };
+
+  // ─── Render ───────────────────────────────────────────────────────────────
 
   return (
     <SafeAreaView style={styles.container}>
 
-      {/* ── Header b nafs style DynamicListScreen ── */}
+      {/* ── Header ── */}
       <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.menuBtn}
-          onPress={() => setMenuVisible(true)}
-        >
+        <TouchableOpacity style={styles.menuBtn} onPress={() => setMenuVisible(true)}>
           <Ionicons name="menu" size={26} color="#111" />
         </TouchableOpacity>
-    
         <Text style={styles.title}>Calendrier</Text>
-
         <View style={{ width: 35 }} />
         <TouchableOpacity
-    style={styles.addBtn}
-    onPress={() => navigation.navigate("CalendarAddScreen")}
-  >
-    <Ionicons name="add" size={22} color="#fff" />
-  </TouchableOpacity>
+          style={[styles.addBtn, !canCreate("Calendar") && { backgroundColor: "#D1D5DB" }]}
+          disabled={!canCreate("Calendar")}
+          onPress={() => navigation.navigate("CalendarAddScreen")}
+        >
+          <Ionicons name="add" size={22} color="#fff" />
+        </TouchableOpacity>
       </View>
 
       {loading ? (
@@ -245,6 +288,8 @@ const renderEventCard = ({ item }: { item: CalendarRecord }) => {
   );
 }
 
+// ─── Styles ───────────────────────────────────────────────────────────────────
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -252,7 +297,6 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingTop: 30,
   },
-  // ── Header b nafs style DynamicListScreen ──
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -264,18 +308,16 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   addBtn: {
-  backgroundColor: "#0F766E",
-  width: 35,
-  height: 35,
-  borderRadius: 10,
-  alignItems: "center",
-  justifyContent: "center",
-},
+    backgroundColor: "#0F766E",
+    width: 35,
+    height: 35,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   menuBtn: {
     padding: 5,
   },
-  
-  // ─────────────────────────────────────────
   filtersRow: { paddingHorizontal: 12, paddingVertical: 10 },
   filterChip: {
     paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20,
@@ -304,6 +346,9 @@ const styles = StyleSheet.create({
     backgroundColor: "#fff", borderTopLeftRadius: 20, borderTopRightRadius: 20,
     padding: 20, maxHeight: "70%",
   },
-  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
+  modalHeader: {
+    flexDirection: "row", justifyContent: "space-between",
+    alignItems: "center", marginBottom: 16,
+  },
   modalTitle: { fontSize: 16, fontWeight: "700", color: "#111827" },
 });

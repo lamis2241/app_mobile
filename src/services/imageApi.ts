@@ -97,7 +97,7 @@ export const uploadImage = async (
       type: image.type || "image/jpeg",
     } as any);
 
-    const res = await API.put(
+    const res = await API.post(
       `/file.php?action=MultiImage`,
       formData,
       { headers: { "Content-Type": "multipart/form-data" } }

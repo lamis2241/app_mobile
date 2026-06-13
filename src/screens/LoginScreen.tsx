@@ -11,7 +11,7 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view
 import { AppContext } from "../contexts/AppContext";
 
 export default function LoginScreen() {
-  // ✅ navigation محذوفة — مش محتاجينها
+
   const { applyLogin } = useContext(AppContext);
 
   const [email, setEmail] = useState("");
@@ -20,23 +20,61 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
 
   const handleLogin = async () => {
+
+    // ✅ [Champs vides] → Message "Required field"
+    if (!email.trim() || !password.trim()) {
+      Alert.alert(
+        "Champs requis",
+        "Veuillez saisir votre email et votre mot de passe."
+      );
+      return;
+    }
+
     try {
       setLoading(true);
 
-      const res = await loginUser(email, password);
+      const res = await loginUser(email.trim(), password);
 
+      // ✅ [Identifiants incorrects] → Message "Email ou mot de passe incorrect"
       if (res?.status !== 1 || !res?.token) {
-        Alert.alert("Login failed", res?.error?.message || "Email ou mot de passe incorrect");
+        Alert.alert(
+          "Échec d'authentification",
+          res?.error?.message || "Email ou mot de passe incorrect"
+        );
         return;
       }
 
-      // ✅ applyLogin يعمل setToken → RootNavigator يروح Dashboard تلقائياً
-      await applyLogin(res.token, res.userId ?? null, res.profile ?? null);
-      // ✅ navigation.replace("Dashboard") محذوفة
+      // ✅ [Identifiants corrects] → Sauvegarder token + userId + profil
+      await applyLogin(
+        res.token,
+        res.userId ?? null,
+        res.profile ?? null
+      );
 
-    } catch (error) {
-      console.log("LOGIN ERROR:", error);
-      Alert.alert("Erreur", "Server error");
+      // ✅ RootNavigator redirige automatiquement vers Dashboard
+
+    } catch (error: any) {
+
+      console.log("LOGIN API ERROR:", error?.response?.data || error?.message);
+
+      // ✅ Problème réseau → Alert visible à l'utilisateur
+      if (
+        error?.message?.includes("Network") ||
+        error?.code === "ERR_NETWORK"
+      ) {
+        Alert.alert(
+          "Erreur réseau",
+          "Vérifiez votre connexion Internet et réessayez."
+        );
+        return;
+      }
+
+      // ✅ Erreur serveur → Alert visible à l'utilisateur
+      Alert.alert(
+        "Erreur serveur",
+        error?.response?.data?.error?.message || "Une erreur est survenue. Réessayez plus tard."
+      );
+
     } finally {
       setLoading(false);
     }
@@ -76,6 +114,7 @@ export default function LoginScreen() {
             value={password}
             onChangeText={setPassword}
             returnKeyType="done"
+            onSubmitEditing={handleLogin}
           />
           <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
             <Ionicons name={showPassword ? "eye-off" : "eye"} size={22} color="#6B7280" />

@@ -1,6 +1,7 @@
 // src/screens/DynamicDétailScreen.tsx
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState, useContext } from "react";
 import { useFocusEffect } from "@react-navigation/native";
+import { AppContext } from "../contexts/AppContext";
 import {
   View,
   Text,
@@ -11,13 +12,13 @@ import {
   ActivityIndicator,
   Image,
   Linking,
+  RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getRecordDetails, deleteRecord, getModuleLabelFr } from "../services/moduleApi";
 import { fetchImageWithAuth } from "../services/imageApi";
-import { useModuleLabel } from "../hooks/useModuleLabel";
 
 const ACTION_MODULES = ["Leads", "Contacts", "Accounts", "Vendors", "Potentials"];
 
@@ -63,7 +64,7 @@ const openEmail = (email: string | null) => {
 
 export default function DynamicDétailScreen({ route, navigation }: any) {
   const { record: initialRecordParam, recordId, module } = route.params;
-  const moduleLabel = useModuleLabel(module);
+  const { canEdit, canDelete } = useContext(AppContext);
 
   const resolvedId =
     recordId ||
@@ -72,22 +73,17 @@ export default function DynamicDétailScreen({ route, navigation }: any) {
 
   const initialRecord = { ...(initialRecordParam || {}), id: resolvedId };
 
-  const [record, setRecord] = useState<any>(null);
-  const [fields, setFields] = useState<any>({});
-  const [loading, setLoading] = useState(true);
+  const [record, setRecord]       = useState<any>(null);
+  const [fields, setFields]       = useState<any>({});
+  const [loading, setLoading]     = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
 
-  useFocusEffect(
-    React.useCallback(() => {
-      setImageBase64(null);
-      loadDetails();
-    }, [])
-  );
-
-  const loadDetails = async () => {
+  const loadDetails = useCallback(async (isRefresh = false) => {
     try {
-      setLoading(true);
-      if (!resolvedId) { setLoading(false); return; }
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      if (!resolvedId) return;
 
       const res = await getRecordDetails(module, resolvedId);
       const data = res?.data || {};
@@ -96,7 +92,7 @@ export default function DynamicDétailScreen({ route, navigation }: any) {
       setFields(labels);
 
       const localImg = await AsyncStorage.getItem(`img_local_${resolvedId}`);
-      if (localImg) { setImageBase64(localImg); setLoading(false); return; }
+      if (localImg) { setImageBase64(localImg); return; }
 
       const img = data?.imagename || data?.image || data?.photo || data?.avatar;
       if (img) {
@@ -114,8 +110,16 @@ export default function DynamicDétailScreen({ route, navigation }: any) {
       console.log("DETAIL ERROR", err);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
+  }, [module, resolvedId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setImageBase64(null);
+      loadDetails(true);
+    }, [loadDetails])
+  );
 
   const extractTextFromHtml = (html: string) => {
     if (!html) return "";
@@ -181,7 +185,17 @@ export default function DynamicDétailScreen({ route, navigation }: any) {
     );
   }
 
-  const recordName = record?.recordLabel || initialRecord?.recordLabel || "—";
+  const recordName =
+    record?.recordLabel ||
+    record?.accountname ||
+    record?.name ||
+    record?.subject ||
+    (record?.firstname
+      ? `${record.firstname} ${record.lastname ?? ""}`.trim()
+      : null) ||
+    record?.title ||
+    initialRecord?.recordLabel ||
+    "—";
   const initials = recordName
     .split(" ").slice(0, 2)
     .map((w: string) => w[0]?.toUpperCase() || "").join("");
@@ -192,7 +206,16 @@ export default function DynamicDétailScreen({ route, navigation }: any) {
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView>
+      <ScrollView
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => { setImageBase64(null); loadDetails(true); }}
+            tintColor="#0F766E"
+            colors={["#0F766E"]}
+          />
+        }
+      >
         {/* Top bar */}
         <View style={styles.topBar}>
           <TouchableOpacity onPress={() => navigation.goBack()}>
@@ -200,6 +223,7 @@ export default function DynamicDétailScreen({ route, navigation }: any) {
           </TouchableOpacity>
           <View style={{ flexDirection: "row", gap: 15 }}>
             <TouchableOpacity
+              disabled={!canEdit(module)}
               onPress={() =>
                 module === "Calendar"
                   ? navigation.navigate("CalendarEditScreen", { recordId: resolvedId })
@@ -210,10 +234,21 @@ export default function DynamicDétailScreen({ route, navigation }: any) {
                     })
               }
             >
-              <Ionicons name="create-outline" size={22} color="#111827" />
+              <Ionicons
+                name="create-outline"
+                size={22}
+                color={canEdit(module) ? "#111827" : "#D1D5DB"}
+              />
             </TouchableOpacity>
-            <TouchableOpacity onPress={handleDelete}>
-              <Ionicons name="trash-outline" size={22} color="#DC2626" />
+            <TouchableOpacity
+              disabled={!canDelete(module)}
+              onPress={handleDelete}
+            >
+              <Ionicons
+                name="trash-outline"
+                size={22}
+                color={canDelete(module) ? "#DC2626" : "#D1D5DB"}
+              />
             </TouchableOpacity>
           </View>
         </View>

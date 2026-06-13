@@ -34,7 +34,7 @@ export const setAuthToken = (newToken: string | null) => {
 API.interceptors.request.use(
   (config) => {
     config.headers = config.headers || {};
-    if (token) {
+    if (token && !config.headers["X-TOKEN"]) {
       config.headers["X-TOKEN"] = token;
     }
     return config;

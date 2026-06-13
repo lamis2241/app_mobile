@@ -207,24 +207,39 @@ export const createRecord = async (module: string, data: any) => {
     return res.data;
   }
 
-  const formData = new FormData();
+  // Si famma image a uploader → multipart/form-data
+  const hasImage = data?.imagename?.uri;
+
+  if (hasImage) {
+    const formData = new FormData();
+    Object.keys(data).forEach((key) => {
+      const value = data[key];
+      if (value === "" || value === null || value === undefined) return;
+      if (key === "imagename" && value?.uri) {
+        formData.append("imagename", {
+          uri: value.uri,
+          name: value.name || "photo.jpg",
+          type: value.type || "image/jpeg",
+        } as any);
+      } else {
+        formData.append(key, String(value));
+      }
+    });
+    const res = await API.post(`/${normalizedModule}/Record`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+    return res.data;
+  }
+
+  // Cas normal (sans image) → JSON, seul format accepté par l'API pour POST /Record
+  const payload: any = {};
   Object.keys(data).forEach((key) => {
     const value = data[key];
     if (value === "" || value === null || value === undefined) return;
-    if (key === "imagename" && value?.uri) {
-      formData.append("imagename", {
-        uri: value.uri,
-        name: value.name || "photo.jpg",
-        type: value.type || "image/jpeg",
-      } as any);
-    } else {
-      formData.append(key, value);
-    }
+    payload[key] = value;
   });
 
-  const res = await API.post(`/${normalizedModule}/Record`, formData, {
-    headers: { "Content-Type": "multipart/form-data" },
-  });
+  const res = await API.post(`/${normalizedModule}/Record`, payload);
   return res.data;
 };
 
@@ -276,14 +291,18 @@ export const searchReference = async (
   try {
     const res = await API.get(`/${normalizedModule}/RecordsList`, {
       params: { search_value: search, limit, offset },
-      headers: { "x-row-limit": limit },
+      headers: { "x-row-limit": String(limit), "x-row-offset": String(offset) },
     });
     const records = res.data?.result?.records || {};
     const items = Object.keys(records).map((id) => ({
       id,
       label: decodeHtml(extractRecordLabel(records[id], id)),
     }));
-    return { items, hasMore: items.length === limit };
+    const total = res.data?.result?.total ?? null;
+    const hasMore = total !== null
+      ? offset + items.length < Number(total)
+      : items.length === limit;
+    return { items, hasMore };
   } catch (err) {
     console.log("search ref error", err);
     return { items: [], hasMore: false };

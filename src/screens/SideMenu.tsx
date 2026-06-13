@@ -10,12 +10,12 @@ import {
   Alert,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getMenu } from "../services/dashboardApi";
 import { setModuleLabel } from "../services/moduleApi";
 import { decodeHtml } from "../utils/htmlDecode";
 import { useContext } from "react";
 import { AppContext } from "../contexts/AppContext";
+import { moduleUI } from "../config/moduleUI";
 
 interface SideMenuProps {
   visible: boolean;
@@ -25,81 +25,28 @@ interface SideMenuProps {
   onNavigate?: (module: string) => void;
 }
 
-const iconMap: Record<string, string> = {
-  Accounts: "people-outline",
-  Contacts: "person-outline",
-  Leads: "radio-button-on-outline",
-  Potentials: "trending-up-outline",
-  HelpDesk: "headset-outline",
-  ModComments: "chatbubble-outline",
-  FaqCategories: "folder-open-outline",
-  Faq: "help-circle-outline",
-  Project: "briefcase-outline",
-  ProjectTask: "checkbox-outline",
-  ProjectMilestone: "flag-outline",
-  Calendar: "calendar-outline",
-  Events: "calendar-outline",
-  Tasks: "list-outline",
-  Products: "cube-outline",
-  Services: "construct-outline",
-  PriceBooks: "pricetag-outline",
-  Vendors: "storefront-outline",
-  PurchaseOrder: "cart-outline",
-  SalesOrder: "bag-outline",
-  Quotes: "document-text-outline",
-  Invoice: "receipt-outline",
-  ServiceContracts: "shield-checkmark-outline",
-  Assets: "hardware-chip-outline",
-  Campaigns: "megaphone-outline",
-  Users: "people-circle-outline",
-  Documents: "document-outline",
-  Emails: "mail-outline",
-  Reports: "bar-chart-outline",
-  Dashboard: "grid-outline",
-  SMSNotifier: "chatbox-outline",
-  Currency: "cash-outline",
-  Groups: "git-network-outline",
-  Roles: "key-outline",
-};
-
 const getIconForModule = (module: string): string => {
-  if (iconMap[module]) return iconMap[module];
-
+  if (moduleUI[module]?.icon) return moduleUI[module].icon;
   const m = module.toLowerCase();
-
-  if (m.includes("account") || m.includes("client") || m.includes("company"))
-    return "people-outline";
-  if (m.includes("contact") || m.includes("user"))
-    return "person-outline";
-  if (m.includes("lead") || m.includes("prospect"))
-    return "radio-button-on-outline";
-  if (m.includes("project"))
-    return "briefcase-outline";
-  if (m.includes("task"))
-    return "checkbox-outline";
-  if (m.includes("ticket") || m.includes("help") || m.includes("support"))
-    return "headset-outline";
-  if (m.includes("product") || m.includes("item"))
-    return "cube-outline";
-  if (m.includes("service"))
-    return "construct-outline";
-  if (m.includes("invoice") || m.includes("factur"))
-    return "receipt-outline";
-  if (m.includes("order") || m.includes("commande"))
-    return "bag-outline";
-  if (m.includes("quote") || m.includes("devis"))
-    return "document-text-outline";
-  if (m.includes("email") || m.includes("mail"))
-    return "mail-outline";
-  if (m.includes("document") || m.includes("file"))
-    return "document-outline";
-  if (m.includes("report"))
-    return "bar-chart-outline";
-  if (m.includes("campaign"))
-    return "megaphone-outline";
-  if (m.includes("calendar") || m.includes("event"))
-    return "calendar-outline";
-
+  if (m.includes("account") || m.includes("client") || m.includes("company")) return "people-outline";
+  if (m.includes("contact"))   return "person-outline";
+  if (m.includes("lead"))      return "funnel-outline";
+  if (m.includes("potential")) return "trending-up-outline";
+  if (m.includes("project"))   return "briefcase-outline";
+  if (m.includes("task"))      return "checkmark-circle-outline";
+  if (m.includes("ticket") || m.includes("help") || m.includes("support")) return "ticket-outline";
+  if (m.includes("product"))   return "cube-outline";
+  if (m.includes("service"))   return "construct-outline";
+  if (m.includes("invoice"))   return "receipt-outline";
+  if (m.includes("order"))     return "cart-outline";
+  if (m.includes("quote"))     return "document-text-outline";
+  if (m.includes("email") || m.includes("mail"))     return "mail-outline";
+  if (m.includes("document"))  return "folder-outline";
+  if (m.includes("report"))    return "bar-chart-outline";
+  if (m.includes("campaign"))  return "megaphone-outline";
+  if (m.includes("calendar") || m.includes("event")) return "calendar-outline";
+  if (m.includes("call"))      return "call-outline";
+  if (m.includes("vendor"))    return "storefront-outline";
   return "grid-outline";
 };
 

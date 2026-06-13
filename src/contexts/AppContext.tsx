@@ -2,6 +2,7 @@
 import React, { createContext, useState, useEffect, ReactNode } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { setAuthToken, setApiConfig } from "../services/api";
+import { fetchUserPermissions } from "../services/userApi";
 
 export type ApiConfigType = {
   baseURL: string;
@@ -25,6 +26,8 @@ export type UserType = {
   title?: string;
 } | null;
 
+type PermissionMap = Record<string, { create: boolean; edit: boolean; delete: boolean }>;
+
 type AppContextType = {
   apiConfig: ApiConfigType;
   saveApiConfig: (qrString: string) => Promise<void>;
@@ -38,6 +41,10 @@ type AppContextType = {
   saveUser: (user: UserType) => Promise<void>;
   logout: () => Promise<void>;
   changeTheme: (color: string) => Promise<void>;
+  permissions: PermissionMap;
+  canCreate: (module: string) => boolean;
+  canEdit: (module: string) => boolean;
+  canDelete: (module: string) => boolean;
 };
 
 export const AppContext = createContext<AppContextType>({
@@ -53,6 +60,10 @@ export const AppContext = createContext<AppContextType>({
   saveUser: async () => {},
   logout: async () => {},
   changeTheme: async () => {},
+  permissions: {},
+  canCreate: () => false,
+  canEdit: () => false,
+  canDelete: () => false,
 });
 
 export const AppProvider = ({ children }: { children: ReactNode }) => {
@@ -62,6 +73,16 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser]                = useState<UserType>(null);
   const [theme, setTheme]              = useState("#1565C0");
   const [loading, setLoading]          = useState(true);
+  const [permissions, setPermissions] = useState<PermissionMap>({});
+
+  const canCreate = (module: string): boolean =>
+    permissions[module]?.create === true;
+
+  const canEdit = (module: string): boolean =>
+    permissions[module]?.edit === true;
+
+  const canDelete = (module: string): boolean =>
+    permissions[module]?.delete === true;
 
   useEffect(() => {
     const loadData = async () => {
@@ -79,6 +100,8 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         if (savedTheme[1])  setTheme(savedTheme[1]);
         if (savedUser[1])   setUser(JSON.parse(savedUser[1]));
         if (savedUserId[1]) setUserId(savedUserId[1]);
+        const savedPerms = await AsyncStorage.getItem("USER_PERMISSIONS");
+        if (savedPerms) setPermissions(JSON.parse(savedPerms));
 
       } catch (e) {
         console.log("LOAD ERROR:", e);
@@ -130,17 +153,26 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   ) => {
     await AsyncStorage.multiRemove(["USER_DATA", "USER_ID", `img_local_${userId ?? ""}`]);
     setToken(null); setUserId(null); setUser(null); setAuthToken(null);
-
+  
     const newProfile = profile ? { ...profile, id: newUserId ?? "" } : null;
     setToken(newToken);
     setAuthToken(newToken);
     setUserId(newUserId);
     setUser(newProfile);
-
+  
     const pairs: [string, string][] = [];
     if (newUserId)  pairs.push(["USER_ID", newUserId]);
     if (newProfile) pairs.push(["USER_DATA", JSON.stringify(newProfile)]);
     if (pairs.length) await AsyncStorage.multiSet(pairs);
+  
+    if (newUserId) {
+      const perms = await fetchUserPermissions(newUserId);
+      setPermissions(perms);
+      await AsyncStorage.setItem("USER_PERMISSIONS", JSON.stringify(perms));
+      console.log("✅ Permissions settées:", Object.keys(perms).length, "modules");
+      // ← ZOUDI: log wa7ed module besh tchouf el value
+      console.log("🔍 Accounts create:", perms?.Accounts?.create);
+    }
   };
 
   const saveUser = async (newUser: UserType) => {
@@ -165,7 +197,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     <AppContext.Provider value={{
       apiConfig, saveApiConfig, clearApiConfig,
       token, userId, user, theme, loading,
-      applyLogin, saveUser, logout, changeTheme,
+      applyLogin, saveUser, logout, changeTheme, permissions, canCreate, canEdit, canDelete
     }}>
       {children}
     </AppContext.Provider>

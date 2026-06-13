@@ -19,7 +19,7 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 
 import { getModuleFields, updateRecord, searchReference, createRecord, getModuleLabelFr } from "../services/moduleApi";
 import { getUsersList } from "../services/userApi";
-import { getFieldComponent } from "../utils/fieldsMapper";
+import { getFieldComponent, uitypeIs } from "../utils/fieldsMapper";
 import { uploadImage as uploadImageAPI } from "../services/imageApi";
 import { fetchImageWithAuth } from "../services/imageApi";
 import { useModuleLabel } from "../hooks/useModuleLabel";
@@ -135,6 +135,7 @@ function ReferenceField({
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const offsetRef = useRef(0);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const LIMIT = 100;
 
   // ✅ French labels — synchronous from mapping
@@ -142,16 +143,15 @@ function ReferenceField({
     modules.map((mod) => [mod, getModuleLabelFr(mod)])
   );
 
-  const doSearch = async (text: string, mod?: string) => {
+  const doSearchApi = async (text: string, mod?: string) => {
     const targetModule = mod || selectedModule;
     if (!targetModule) return;
-    setSearch(text);
     offsetRef.current = 0;
     setResults([]);
     setHasMore(true);
     try {
       setLoadingRef(true);
-      const res = await searchReference(targetModule, text.length ? text : "%", 0, LIMIT);
+      const res = await searchReference(targetModule, text.length ? `%${text}%` : "%", 0, LIMIT);
       const newResults = (res.items || []).filter(
         (item: any) => item.label && item.label !== "No label" && item.label !== item.id
       );
@@ -165,6 +165,11 @@ function ReferenceField({
     }
   };
 
+  const doSearch = (text: string, mod?: string) => {
+    setSearch(text);
+    doSearchApi(text, mod);
+  };
+
   const loadMore = async () => {
     if (loadingMore || !hasMore) return;
     const currentOffset = offsetRef.current;
@@ -172,7 +177,7 @@ function ReferenceField({
       setLoadingMore(true);
       const res = await searchReference(
         selectedModule,
-        search.length ? search : "%",
+        search.length ? `%${search}%` : "%",
         currentOffset,
         LIMIT
       );
@@ -180,13 +185,15 @@ function ReferenceField({
         (item: any) => item.label && item.label !== "No label" && item.label !== item.id
       );
       if (newResults.length === 0) { setHasMore(false); return; }
+      let fresh: any[] = [];
       setResults((prev) => {
         const existingIds = new Set(prev.map((r) => r.id));
-        const fresh = newResults.filter((r: any) => !existingIds.has(r.id));
-        return [...prev, ...fresh];
+        fresh = newResults.filter((r: any) => !existingIds.has(r.id));
+        return fresh.length > 0 ? [...prev, ...fresh] : prev;
       });
+      if (fresh.length === 0) { setHasMore(false); return; }
       offsetRef.current = currentOffset + newResults.length;
-      setHasMore(res.hasMore !== undefined ? res.hasMore === true : newResults.length === LIMIT);
+      setHasMore(res.hasMore === true);
     } catch (err) {
       console.log("loadMore error", err);
     } finally {
@@ -224,12 +231,19 @@ function ReferenceField({
       </Text>
 
       {!isOpen && (
-        <TouchableOpacity style={s.mainButton} onPress={openPanel}>
-          <Text style={s.mainButtonText} numberOfLines={1}>
-            {valueLabel || value || "Sélectionner"}
-          </Text>
-          <Text style={s.arrow}>▼</Text>
-        </TouchableOpacity>
+        <View style={s.mainButtonRow}>
+          <TouchableOpacity style={s.mainButton} onPress={openPanel}>
+            <Text style={s.mainButtonText} numberOfLines={1}>
+              {valueLabel || value || "Sélectionner"}
+            </Text>
+            <Text style={s.arrow}>▼</Text>
+          </TouchableOpacity>
+          {!!(valueLabel || value) && (
+            <TouchableOpacity style={s.clearBtn} onPress={() => onSelect("", "")}>
+              <Text style={s.clearBtnText}>✕</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       )}
 
       {isOpen && (
@@ -268,7 +282,11 @@ function ReferenceField({
               placeholder="Saisir pour chercher"
               placeholderTextColor="#9CA3AF"
               value={search}
-              onChangeText={(t) => doSearch(t)}
+              onChangeText={(t) => {
+                setSearch(t);
+                if (debounceRef.current) clearTimeout(debounceRef.current);
+                debounceRef.current = setTimeout(() => doSearchApi(t), 350);
+              }}
               autoFocus
             />
             <View style={s.actions}>
@@ -363,7 +381,7 @@ function QuickCreateModal({ visible, module, onClose, onCreated, navigation }: Q
       const initial: any = {};
       finalFields.forEach((f: any) => {
         initial[f.name] = f.defaultValue || "";
-        if (f.uitype === 56) initial[f.name] = "0";
+        if (uitypeIs(f, 56) || getFieldComponent(f) === "boolean") initial[f.name] = "0";
       });
       setForm(initial);
     } catch (err) {
@@ -420,10 +438,11 @@ if (value === null || value === "") {
           (fieldMeta.refersTo && fieldMeta.refersTo.length);
 
         if (isReference) {
-          if (typeof value === "string") {
-            const parsed = parseInt(value, 10);
-            if (!isNaN(parsed)) value = parsed;
-          }
+          if (!value) return;
+          const isValidId =
+            /^\d+(x\d+)?$/.test(String(value)) ||
+            /^\w+:\d+(x\d+)?$/.test(String(value));
+          if (!isValidId) return;
           data[key] = value;
           return;
         }
@@ -494,10 +513,9 @@ if (value === null || value === "") {
   const renderQField = (field: any) => {
     const value = form[field.name] || null;
     const type = getFieldComponent(field);
-    const isReferenceField = field.uitype === 10 || field.type === "reference" ||
+    const isReferenceField = uitypeIs(field, 10) || type === "reference" ||
       (field.refersTo && Array.isArray(field.refersTo) && field.refersTo.length > 0);
-    const isUserField = field.type === "owner" || field.type === "sharedOwner" ||
-      field.uitype === 53 || field.uitype === 52 || field.refersTo === "Users";
+    const isUserField = type === "owner" || uitypeIs(field, 53, 52) || field.refersTo === "Users";
 
     if (isReferenceField && !isUserField) {
       return (
@@ -541,22 +559,36 @@ if (value === null || value === "") {
       );
     }
 
-    if (field.picklistvalues) {
+    if (type === "picklist" && field.picklistvalues) {
       const options = Array.isArray(field.picklistvalues) ? field.picklistvalues : Object.values(field.picklistvalues);
       const isOpen = openSelect === field.name;
+      const filteredOptions = search
+        ? options.filter((opt: any) => {
+            const label = typeof opt === "string" ? opt : opt?.label || opt?.value || "";
+            return label.toLowerCase().includes(search.toLowerCase());
+          })
+        : options;
       return (
         <View key={field.name} style={qStyles.fieldContainer}>
           <Text style={qStyles.label}>{field.label}{(field.mandatory || field.required) && <Text style={qStyles.required}> *</Text>}</Text>
-          <TouchableOpacity style={qStyles.dropdown} onPress={() => { setOpenSelect(isOpen ? null : field.name); setSearch(""); }}>
-            <View style={qStyles.dropdownHeader}>
-              <Text style={qStyles.dropdownText}>{value || "Sélectionner une option"}</Text>
-              <Text style={qStyles.arrow}>{isOpen ? "▲" : "▼"}</Text>
-            </View>
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <TouchableOpacity style={[qStyles.dropdown, { flex: 1 }]} onPress={() => { setOpenSelect(isOpen ? null : field.name); setSearch(""); }}>
+              <View style={qStyles.dropdownHeader}>
+                <Text style={qStyles.dropdownText}>{value || "Sélectionner une option"}</Text>
+                <Text style={qStyles.arrow}>{isOpen ? "▲" : "▼"}</Text>
+              </View>
+            </TouchableOpacity>
+            {!!value && !isOpen && (
+              <TouchableOpacity style={{ width: 32, height: 32, borderRadius: 6, backgroundColor: "#FEE2E2", justifyContent: "center", alignItems: "center" }} onPress={() => { handleChange(field.name, ""); setOpenSelect(null); }}>
+                <Text style={{ fontSize: 13, color: "#DC2626", fontWeight: "600" }}>✕</Text>
+              </TouchableOpacity>
+            )}
+          </View>
           {isOpen && (
             <View style={qStyles.selectBox}>
+              <TextInput style={qStyles.searchInput} placeholder="Rechercher..." value={search} onChangeText={setSearch} />
               <ScrollView style={{ maxHeight: 150 }} nestedScrollEnabled>
-                {options.map((opt: any, i: number) => {
+                {filteredOptions.map((opt: any, i: number) => {
                   const label = typeof opt === "string" ? opt : opt?.label || opt?.value || "";
                   const val = typeof opt === "string" ? opt : opt?.value || opt?.label || "";
                   return (
@@ -572,7 +604,7 @@ if (value === null || value === "") {
       );
     }
 
-    if (type === "date" || field.uitype === 5 || field.uitype === 6 || field.uitype === 23) {
+    if (type === "date" || type === "datetime" || uitypeIs(field, 5, 6, 23, 55)) {
   const isDateTime = false;
 
   return (
@@ -643,7 +675,7 @@ if (value === null || value === "") {
   );
 }
 
-    if (type === "textarea" || field.uitype === 19 || field.uitype === 20) {
+    if (type === "textarea" || uitypeIs(field, 19, 20, 101)) {
       return (
         <View key={field.name} style={qStyles.fieldContainer}>
           <Text style={qStyles.label}>{field.label}{(field.mandatory || field.required) && <Text style={qStyles.required}> *</Text>}</Text>
@@ -652,7 +684,7 @@ if (value === null || value === "") {
       );
     }
 
-    if (field.type === "boolean" || field.uitype === 56) {
+    if (type === "boolean" || field.type === "boolean" || uitypeIs(field, 56)) {
       return (
         <View key={field.name} style={qStyles.fieldContainer}>
           <Text style={qStyles.label}>{field.label}{(field.mandatory || field.required) && <Text style={qStyles.required}> *</Text>}</Text>
@@ -664,8 +696,7 @@ if (value === null || value === "") {
     }
 
     if (
-  (field.uitype === 7 || field.uitype === 71) &&
-  field.type !== "string"
+  type === "currency"
 ) {
       return (
         <View key={field.name} style={qStyles.fieldContainer}>
@@ -675,7 +706,7 @@ if (value === null || value === "") {
       );
     }
 
-    if (type === "email" || field.uitype === 85) {
+    if (type === "email" || uitypeIs(field, 85)) {
       return (
         <View key={field.name} style={qStyles.fieldContainer}>
           <Text style={qStyles.label}>{field.label}{(field.mandatory || field.required) && <Text style={qStyles.required}> *</Text>}</Text>
@@ -684,7 +715,7 @@ if (value === null || value === "") {
       );
     }
 
-    if (type === "phone" || field.uitype === 86) {
+    if (type === "phone" || uitypeIs(field, 86)) {
       return (
         <View key={field.name} style={qStyles.fieldContainer}>
           <Text style={qStyles.label}>{field.label}{(field.mandatory || field.required) && <Text style={qStyles.required}> *</Text>}</Text>
@@ -808,17 +839,7 @@ export default function DynamicEditScreen({ navigation, route }: Props) {
   const loadUsers = async () => {
     try {
       const res = await getUsersList();
-      if (res?.result?.records) {
-        const formatted = Object.entries(res.result.records).map(
-          ([id, u]: any) => ({
-            id,
-            recordLabel: `${u.first_name || ""} ${u.last_name || ""}`.trim(),
-          })
-        );
-        setUsers(formatted);
-      } else {
-        setUsers(Array.isArray(res) ? res : []);
-      }
+      setUsers(Array.isArray(res) ? res : []);
     } catch (err) {
       console.log("Users error", err);
     }
@@ -826,6 +847,21 @@ export default function DynamicEditScreen({ navigation, route }: Props) {
 
   const normalize = (str: string) =>
     str.toLowerCase().replace(/\s+/g, " ").trim();
+
+  const stripHtml = (html: string): string => {
+    if (!html || !html.includes("<")) return html;
+    // Extraire les titres des pills de référence (<div title="...">)
+    const titles = [...html.matchAll(/title="([^"]+)"/g)].map(m => m[1]);
+    if (titles.length > 0) return titles.join(", ");
+    // Sinon supprimer toutes les balises
+    return html
+      .replace(/<[^>]*>/g, "")
+      .replace(/&apos;/g, "'").replace(/&#039;/g, "'")
+      .replace(/&quot;/g, '"').replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+      .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(d))
+      .trim();
+  };
 
   const loadFields = async () => {
     try {
@@ -843,10 +879,11 @@ export default function DynamicEditScreen({ navigation, route }: Props) {
         if (existingValue !== undefined && existingValue !== null) {
           if (typeof existingValue === "object" && !Array.isArray(existingValue)) {
             if (existingValue.value !== undefined) {
-              initial[f.name] = String(existingValue.value || "");
+              const rawStr = String(existingValue.value || "");
+              initial[f.name] = rawStr.includes("<") ? stripHtml(rawStr) : rawStr;
               if (existingValue.raw) {
                 initial[`${f.name}_label`] =
-                  extractLabel(existingValue.raw) || String(existingValue.value || "");
+                  extractLabel(existingValue.raw) || rawStr;
               }
             } else {
               initial[f.name] = "";
@@ -854,10 +891,15 @@ export default function DynamicEditScreen({ navigation, route }: Props) {
           } else {
             let strVal = String(existingValue);
 
-// ✅ تنظيف progression من HTML
+            // Nettoyer progression HTML
             if (f.name === "progress" || f.name === "progression") {
               const match = strVal.match(/(\d+(\.\d+)?)\s*%/);
               strVal = match ? match[1] : "";
+            }
+
+            // Stripper le HTML de toute valeur string qui contient des balises
+            if (strVal.includes("<")) {
+              strVal = stripHtml(strVal);
             }
 
             if (
@@ -885,7 +927,7 @@ export default function DynamicEditScreen({ navigation, route }: Props) {
         } else {
           initial[f.name] = f.defaultValue || "";
         }
-        if (f.uitype === 56) {
+        if (uitypeIs(f, 56) || getFieldComponent(f) === "boolean") {
           initial[f.name] =
             existingValue?.value === "1" || existingValue === "1" ? "1" : "0";
         }
@@ -929,7 +971,7 @@ export default function DynamicEditScreen({ navigation, route }: Props) {
     try {
       if (!image) return;
       console.log("📤 Uploading image for record:", recordId);
-      const { data, localUri } = await uploadImageAPI(module, recordId, image);
+      const { localUri } = await uploadImageAPI(module, recordId, image);
       if (localUri) {
         setImageUri(localUri);
         console.log("✅ Image displayed and persisted after upload");
@@ -995,20 +1037,20 @@ if (value === null || value === "") {
           fieldMeta.uitype === 52 ||
           fieldMeta.refersTo === "Users";
 
-        if (isRefField && !value) return;
-
-        if (fieldMeta.uitype !== 11 && fieldMeta.uitype !== 86) {
-          if (
-            typeof value === "string" &&
-            (
-              /[^\x00-\x7F]/.test(value) ||
-              /^\d+\.\d+%$/.test(value) ||
-              /^\d+\.\d+ \S/.test(value)
-            )
-          ) {
-            return;
-          }
+        if (isRefField) {
+          if (!value) return;
+          // N'envoyer que des IDs valides : "12345", "19x1", "Accounts:12345"
+          // Si c'est un label (ex: "John Doe", "Société XYZ") → on skip
+          const isValidId =
+            /^\d+(x\d+)?$/.test(String(value)) ||
+            /^\w+:\d+(x\d+)?$/.test(String(value));
+          if (!isValidId) return;
         }
+
+        // Exclure les valeurs HTML résiduelles et les pourcentages formatés
+        if (typeof value === "string" && /<[a-z][\s\S]*>/i.test(value)) return;
+        if (typeof value === "string" && /^\d+\.\d+%$/.test(value)) return;
+        if (typeof value === "string" && /^\d+\.\d+ \S/.test(value)) return;
 
         data[key] = value;
       });
@@ -1053,12 +1095,11 @@ if (value === null || value === "") {
     const value = form[field.name] || null;
     const type = getFieldComponent(field);
 
-    const isReferenceField = field.uitype === 10 || field.type === "reference" ||
+    const isReferenceField = uitypeIs(field, 10) || type === "reference" ||
       (field.refersTo && Array.isArray(field.refersTo) && field.refersTo.length > 0);
-    const isUserField = field.type === "owner" || field.type === "sharedOwner" ||
-      field.uitype === 53 || field.uitype === 52 || field.refersTo === "Users";
+    const isUserField = type === "owner" || uitypeIs(field, 53, 52) || field.refersTo === "Users";
 
-    if (field.name === "imagename") {
+    if (field.name === "imagename" || uitypeIs(field, 69) || type === "image") {
       return (
         <View key={field.name} style={styles.fieldContainer}>
           {renderLabel(field)}
@@ -1135,7 +1176,7 @@ if (value === null || value === "") {
       );
     }
 
-    if (field.uitype === 33 || field.uitype === 34) {
+    if (uitypeIs(field, 33, 34) || type === "multipicklist") {
       const options = Array.isArray(field.picklistvalues) ? field.picklistvalues : Object.values(field.picklistvalues);
       const selectedValues = value ? (Array.isArray(value) ? value : value.split(",")) : [];
       return (
@@ -1166,23 +1207,36 @@ if (value === null || value === "") {
       );
     }
 
-    if (field.picklistvalues) {
+    if (type === "picklist" && field.picklistvalues) {
       const options = Array.isArray(field.picklistvalues) ? field.picklistvalues : Object.values(field.picklistvalues);
       const isOpen = openSelect === field.name;
+      const filteredOptions = search
+        ? options.filter((opt: any) => {
+            const label = typeof opt === "string" ? opt : opt?.label || opt?.value || "";
+            return label.toLowerCase().includes(search.toLowerCase());
+          })
+        : options;
       return (
         <View key={field.name} style={styles.fieldContainer}>
           {renderLabel(field)}
-          <TouchableOpacity style={styles.dropdown} onPress={() => { setOpenSelect(isOpen ? null : field.name); setSearch(""); }}>
-            <View style={styles.dropdownHeader}>
-              <Text style={styles.dropdownText}>{value || "Sélectionner une option"}</Text>
-              <Text style={styles.arrow}>{isOpen ? "▲" : "▼"}</Text>
-            </View>
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <TouchableOpacity style={[styles.dropdown, { flex: 1 }]} onPress={() => { setOpenSelect(isOpen ? null : field.name); setSearch(""); }}>
+              <View style={styles.dropdownHeader}>
+                <Text style={styles.dropdownText}>{value || "Sélectionner une option"}</Text>
+                <Text style={styles.arrow}>{isOpen ? "▲" : "▼"}</Text>
+              </View>
+            </TouchableOpacity>
+            {!!value && !isOpen && (
+              <TouchableOpacity style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: "#FEE2E2", justifyContent: "center", alignItems: "center" }} onPress={() => { handleChange(field.name, ""); setOpenSelect(null); }}>
+                <Text style={{ fontSize: 14, color: "#DC2626", fontWeight: "600" }}>✕</Text>
+              </TouchableOpacity>
+            )}
+          </View>
           {isOpen && (
             <View style={styles.selectBox}>
               <TextInput style={styles.searchInput} placeholder="Rechercher..." value={search} onChangeText={setSearch} />
               <ScrollView style={{ maxHeight: 200 }} nestedScrollEnabled>
-                {options.map((opt: any, i: number) => {
+                {filteredOptions.map((opt: any, i: number) => {
                   const label = typeof opt === "string" ? opt : opt?.label || opt?.value || "";
                   const val = typeof opt === "string" ? opt : opt?.value || opt?.label || "";
                   return (
@@ -1198,7 +1252,29 @@ if (value === null || value === "") {
       );
     }
 
-    if (type === "date" || field.uitype === 5 || field.uitype === 6 || field.uitype === 23) {
+    if (uitypeIs(field, 26) || type === "time") {
+      return (
+        <View key={field.name} style={styles.fieldContainer}>
+          {renderLabel(field)}
+          <TextInput
+            style={styles.input}
+            value={value || ""}
+            placeholder="HH:MM"
+            keyboardType="numbers-and-punctuation"
+            onChangeText={(text) => {
+              let formatted = text.replace(/[^0-9:]/g, "");
+              if (formatted.length === 2 && !formatted.includes(":")) {
+                formatted = formatted + ":";
+              }
+              handleChange(field.name, formatted);
+            }}
+            maxLength={5}
+          />
+        </View>
+      );
+    }
+
+    if (type === "date" || type === "datetime" || uitypeIs(field, 5, 6, 23, 55)) {
   const isDateTime = false;
 
   return (
@@ -1266,7 +1342,7 @@ if (value === null || value === "") {
   );
 }
 
-    if (field.type === "boolean" || field.uitype === 56) {
+    if (type === "boolean" || field.type === "boolean" || uitypeIs(field, 56)) {
       return (
         <View key={field.name} style={styles.fieldContainer}>
           {renderLabel(field)}
@@ -1278,8 +1354,7 @@ if (value === null || value === "") {
     }
 
     if (
-  (field.uitype === 7 || field.uitype === 71) &&
-  field.type !== "string"
+  type === "currency"
 ) {
       return (
         <View key={field.name} style={styles.fieldContainer}>
@@ -1289,7 +1364,7 @@ if (value === null || value === "") {
       );
     }
 
-    if (type === "email" || field.uitype === 85) {
+    if (type === "email" || uitypeIs(field, 85)) {
       return (
         <View key={field.name} style={styles.fieldContainer}>
           {renderLabel(field)}
@@ -1298,7 +1373,7 @@ if (value === null || value === "") {
       );
     }
 
-    if (type === "phone" || field.uitype === 86) {
+    if (type === "phone" || uitypeIs(field, 86)) {
       return (
         <View key={field.name} style={styles.fieldContainer}>
           {renderLabel(field)}
@@ -1307,7 +1382,7 @@ if (value === null || value === "") {
       );
     }
 
-    if (type === "textarea" || field.uitype === 19 || field.uitype === 20) {
+    if (type === "textarea" || uitypeIs(field, 19, 20, 101)) {
       return (
         <View key={field.name} style={styles.fieldContainer}>
           {renderLabel(field)}
@@ -1449,9 +1524,12 @@ const makeRefStyles = (modal: boolean) =>
     container: { marginBottom: 0 },
     label: { fontSize: modal ? 13 : 14, fontWeight: "600", marginBottom: modal ? 5 : 6, color: modal ? "#374151" : "#111827" },
     required: { color: "red" },
-    mainButton: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: modal ? "#F9FAFB" : "#fff", borderRadius: modal ? 8 : 10, borderWidth: 1, borderColor: "#E5E7EB", paddingHorizontal: modal ? 12 : 14, paddingVertical: modal ? 11 : 13 },
+    mainButtonRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+    mainButton: { flex: 1, flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: modal ? "#F9FAFB" : "#fff", borderRadius: modal ? 8 : 10, borderWidth: 1, borderColor: "#E5E7EB", paddingHorizontal: modal ? 12 : 14, paddingVertical: modal ? 11 : 13 },
     mainButtonText: { fontSize: 14, color: "#374151", flex: 1 },
     arrow: { fontSize: modal ? 12 : 14, color: "#6B7280", marginLeft: modal ? 6 : 8 },
+    clearBtn: { width: modal ? 32 : 36, height: modal ? 32 : 36, borderRadius: modal ? 6 : 8, backgroundColor: "#FEE2E2", justifyContent: "center", alignItems: "center" },
+    clearBtnText: { fontSize: modal ? 13 : 14, color: "#DC2626", fontWeight: "600" },
     panel: { backgroundColor: "#fff", borderRadius: modal ? 8 : 10, borderWidth: 1, borderColor: "#E5E7EB", overflow: "visible" },
     refBar: { flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderColor: "#E5E7EB", overflow: "visible", zIndex: 10 },
     modWrapper: { position: "relative", zIndex: 9999, elevation: 9999, overflow: "visible" },
