@@ -7,11 +7,15 @@ import { getAdminToken } from "./loginapi";
 /* ---------------- USERS LIST ---------------- */
 export const getUsersList = async () => {
   try {
-    const res = await API.get(`/Users/RecordsList`);
+    const adminToken = await getAdminToken();
+    const res = await API.get(`/Users/RecordsList`,
+      adminToken ? { headers: { "X-TOKEN": adminToken } } : {}
+    );
     const records = res?.data?.result?.records || {};
     return Object.keys(records).map((key) => {
       const u = records[key];
-      const name = `${u.first_name || ""} ${u.last_name || ""}`.trim() || u.user_name || "User";
+      const fullName = `${u.first_name || ""} ${u.last_name || ""}`.trim();
+      const name = fullName || u.recordLabel || u.user_name || key;
       return { id: key, recordLabel: name };
     });
   } catch (error) {
@@ -49,6 +53,29 @@ export const getUserProfileWithPhoto = async (
       console.log("🔍 ROLE DEBUG - role:", result?.role);
     } catch (e: any) {
       console.log("❌ /Users/Record failed:", e?.response?.status);
+    }
+
+    // Fallback : RecordsList filtré par userId avec le token de l'utilisateur lui-même
+    if (!result) {
+      for (const params of [
+        { where: `id='${userId}'` },
+        { where: `crmid='${userId}'` },
+      ]) {
+        if (result) break;
+        try {
+          const res = await API.get("/Users/RecordsList", {
+            headers: { "X-TOKEN": token },
+            params,
+          });
+          const records = res?.data?.result?.records || {};
+          const ids = Object.keys(records);
+          if (ids.length > 0) {
+            result   = records[ids[0]];
+            rawResult = result;
+            console.log("✅ profile via RecordsList filtré (userId)");
+          }
+        } catch {}
+      }
     }
 
     if (!result) return null;

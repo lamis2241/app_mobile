@@ -63,8 +63,8 @@ export default function SideMenu({
   >([]);
 
   useEffect(() => {
-    fetchMenu();
-  }, []);
+    if (visible) fetchMenu();
+  }, [visible]);
 
   const fetchMenu = async () => {
     try {

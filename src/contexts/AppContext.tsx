@@ -96,7 +96,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
           setApiConfig(parsed);
         }
 
-        // ✅ TOKEN ma yet7amelch — yebda null دائما → Login yji دائما
+        // ✅ TOKEN ma yet7amelch — yebda null toujours→ Login yji tjr
         if (savedTheme[1])  setTheme(savedTheme[1]);
         if (savedUser[1])   setUser(JSON.parse(savedUser[1]));
         if (savedUserId[1]) setUserId(savedUserId[1]);
